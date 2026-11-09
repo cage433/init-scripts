@@ -292,12 +292,22 @@ def wifi_of(s: Snapshot) -> Wifi | None:
 @dataclass
 class Latency:
     ts: datetime
+    gw: str = ""
     sent: int | None = None       # router pings; None when there was no Wi-Fi router
     received: int | None = None
     rtt_avg: float | None = None
     rtt_max: float | None = None
     dns_ms: int | None = None     # None when the lookup timed out
     dns_server: str = ""
+    slept: bool = False           # the ping run spanned sleep; its figures were dropped
+
+
+# ping is limited to 4 s (-t 4) of awake time, so a longer round trip means the Mac
+# slept mid-run and the reply was timed across the sleep.
+PING_LIMIT_MS = 4000
+# A router that answered no ping in this many readings ignores pings: its readings
+# say nothing about loss.
+SILENT_MIN_READINGS = 5
 
 
 def latency_of(s: Snapshot) -> Latency | None:
@@ -306,15 +316,44 @@ def latency_of(s: Snapshot) -> Latency | None:
         return None
     lat = Latency(s.ts)
     for line in lines:
-        m = re.match(r"router: gw=\S+ sent=(\d+) received=(\d+)(?: rtt_ms=([\d.]+)/([\d.]+)/([\d.]+))?", line)
+        m = re.match(r"router: gw=(\S+) sent=(\d+) received=(\d+)(?: rtt_ms=([\d.]+)/([\d.]+)/([\d.]+))?", line)
         if m:
-            lat.sent, lat.received = int(m.group(1)), int(m.group(2))
-            if m.group(3):
-                lat.rtt_avg, lat.rtt_max = float(m.group(4)), float(m.group(5))
+            lat.gw, lat.sent, lat.received = m.group(1), int(m.group(2)), int(m.group(3))
+            if m.group(4):
+                lat.rtt_avg, lat.rtt_max = float(m.group(5)), float(m.group(6))
+            if lat.rtt_max is not None and lat.rtt_max > PING_LIMIT_MS:
+                lat.slept = True
+                lat.sent = lat.received = lat.rtt_avg = lat.rtt_max = None
         m = re.match(r"dns: server=(\S+) status=\S+ ms=(\d+)", line)
         if m:
             lat.dns_server, lat.dns_ms = m.group(1), int(m.group(2))
     return lat
+
+
+def drop_silent_routers(rows: list[Latency]) -> list[str]:
+    """Clear the ping figures of routers that never answer a ping, in place, so they
+    don't count as loss. Returns a note for each such router."""
+    by_gw: dict[str, list[Latency]] = {}
+    for r in rows:
+        if r.sent:
+            by_gw.setdefault(r.gw, []).append(r)
+    notes = []
+    for gw, rs in by_gw.items():
+        if len(rs) >= SILENT_MIN_READINGS and all(r.received == 0 for r in rs):
+            for r in rs:
+                r.sent = r.received = None
+            notes.append("router %s answered none of its pings in %d reading(s): it ignores pings, so left out"
+                         % (gw, len(rs)))
+    return notes
+
+
+def latency_notes(rows: list[Latency]) -> list[str]:
+    """Drop unusable ping figures from rows, in place, and say what was dropped."""
+    notes = drop_silent_routers(rows)
+    slept = sum(1 for r in rows if r.slept)
+    if slept:
+        notes.append("%d ping run(s) spanning sleep left out" % slept)
+    return notes
 
 
 def pct(values: list[float], p: float) -> float:
@@ -416,7 +455,10 @@ def show_phases(phases: list[Phase], log_events: list[Event], now: datetime) -> 
         print("      per hour: kernel datapath timeouts %.0f, airportd faults %.0f, stall analyses %.0f"
               % (rate("wifi datapath timeout"), rate("wifi fault"), rate("wifi stall analysis")))
         lats = [l for l in (latency_of(s) for s in p.snaps) if l]
+        notes = latency_notes(lats)
         print("      " + (latency_summary(lats).strip() if lats else "no latency readings"))
+        for n in notes:
+            print("      (%s)" % n)
     hidden = len(phases) - len(shown)
     if hidden:
         print("  (%d phase(s) shorter than %d min not shown)" % (hidden, MIN_PHASE))
@@ -734,6 +776,7 @@ def main() -> int:
             return i < len(dp) and dp[i] <= ts + timedelta(seconds=15)
         with_dp = [l for l in lats if near_timeout(l.ts)]
         without = [l for l in lats if not near_timeout(l.ts)]
+        notes = latency_notes(lats)
         print("  all             " + latency_summary(lats))
         if dp:
             print("  with wifi msgs  " + latency_summary(with_dp))
@@ -748,6 +791,8 @@ def main() -> int:
             print("  lost pings      %s  %d of %d answered" % (hm(l.ts, now), l.received, l.sent))
         for l in bad_dns[-3:]:
             print("  slow dns        %s  %s" % (hm(l.ts, now), "timeout" if l.dns_ms is None else "%d ms" % l.dns_ms))
+        for n in notes:
+            print("  (%s)" % n)
     print()
 
     marks = [e for e in log_events if e.kind == "mark"]
