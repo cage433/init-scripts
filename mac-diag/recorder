@@ -28,7 +28,7 @@
 #   stalls-YYYY-MM-DD.log  each time the stall detector could not run for more than
 #                          0.5 s (it wakes 4 times a second), or WindowServer took
 #                          more than 0.5 s to answer it (it asks once a second)
-# Earlier days are gzipped, and files older than 7 days are deleted.
+# Earlier days are gzipped, and files older than 31 days are deleted.
 #
 # Each snapshot section header is written before its command runs, so if a command
 # blocks (as configd did in the October 2026 freezes) the snapshot ends at that
@@ -48,7 +48,7 @@ SNAP_LABEL=com.cage433.mac-diag-recorder
 EVENTS_LABEL=com.cage433.mac-diag-events
 STALLS_LABEL=com.cage433.mac-diag-stalls
 LABELS=($SNAP_LABEL $EVENTS_LABEL $STALLS_LABEL)
-KEEP_DAYS=7
+KEEP_DAYS=31
 STEP_TIMEOUT=10          # seconds; a step taking longer is killed and marked with !!
 
 # What --events keeps from the system log. The kernel Wi-Fi errors and the
