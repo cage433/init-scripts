@@ -1,9 +1,11 @@
 #!/bin/zsh
 # Name tmux sessions and iTerm2 windows "<node> (<branch>)", so both the Window menu
-# and the tmux session list are navigable. A leading YouTrack id is dropped, so
-# JERAGMPhys-256-marker-fallback shows as "topaz-08 (marker fallback)". The branch is
-# omitted when it matches the node. Sessions stay addressable by their node name, which
-# tmux matches as a prefix.
+# and the tmux session list are navigable. A leading YouTrack id from one of TICKET_PROJECTS
+# is dropped, so JERAGMPhys-256-marker-fallback shows as "topaz-08 (marker fallback)". A gh
+# stack branch loses its stacks/<user>/ prefix, and since "part-N" says nothing on its own
+# it keeps the full ticket, so stacks/cage433/JERAGMD11-681-part-5 shows as
+# "topaz-05 (JERAGMD11-681 part 5)". The branch is omitted when it matches the node.
+# Sessions stay addressable by their node name, which tmux matches as a prefix.
 #
 #   iterm-name              name this window and its session
 #   iterm-name FOO          name this window FOO, leaving the session alone
@@ -11,11 +13,13 @@
 #   iterm-name --list       show tty / current window title / attached tmux session
 #   iterm-name --tty T      name the window whose client tty is T, and its session
 #   iterm-name --label S    print the label that session S would get
+#   iterm-name --words N    print the branch words for node N (used by the tmux status bar)
 
 emulate -L zsh
 set -u
 
 WORKTREES=$HOME/tz
+TICKET_PROJECTS=(COREDEV ERAI IXM JERAGMD11 JERAGMInternal JERAGMPFE JERAGMPhys JERAGMPower JERAGMUS QET SHELLSLMT SHELLSTASCO)
 
 set_session_name() {
   osascript - "$1" "$2" <<'APPLESCRIPT'
@@ -64,10 +68,27 @@ repo_for_session() {
   fi
 }
 
+words_for_branch() {
+  local branch=${1#stacks/*/} ticket= rest
+  local projects=${(j:|:)TICKET_PROJECTS}
+  setopt local_options extended_glob
+  if [[ $branch == (#i)(${~projects})-[0-9]##(-*|) ]]; then
+    ticket=${(M)branch##[^-]##-[0-9]##}
+    rest=${branch#$ticket}
+    rest=${rest#-}
+    if [[ -n $rest && $rest != part-[0-9]## ]]; then
+      ticket=
+    fi
+    branch=$rest
+  fi
+  branch=${branch//[-_]##/ }
+  print -r -- ${ticket:+$ticket${branch:+ }}$branch
+}
+
 branch_words() {
   local branch=$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)
   [[ -z $branch ]] && return
-  print -r -- "$branch" | sed -E 's/^[A-Z][A-Za-z0-9]*-[0-9]+-//; s/[-_]+/ /g'
+  words_for_branch "$branch"
 }
 
 session_label() {
@@ -147,6 +168,10 @@ case "${1:-}" in
   --list)  list_windows ;;
   --all)   name_all_from_tmux ;;
   --label) session_label "$2" ;;
+  --words)
+    [[ $(git -C "$WORKTREES/$2/topaz" symbolic-ref --quiet --short HEAD 2>/dev/null) == $2 ]] && return
+    branch_words "$WORKTREES/$2/topaz"
+    ;;
   --tty)
     local session=$(session_for_tty "$2")
     [[ -z $session ]] && return 1
