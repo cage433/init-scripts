@@ -93,3 +93,5 @@
 	reflogExpireUnreachable = never
 	pruneExpire = never
 	worktreePruneExpire = never
+[rebase]
+	updateRefs = true
