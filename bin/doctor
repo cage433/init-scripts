@@ -182,6 +182,25 @@ check_tools() {
   fi
 }
 
+# A running tmux keeps the config and session names it had when it started, so
+# reload the config and rename sessions and windows to pick up any pulled change.
+check_tmux() {
+  print -r -- "tmux"
+  if ! tmux list-sessions >/dev/null 2>&1; then
+    ok "no server running"
+    return
+  fi
+  if ! tmux source-file $HOME/.tmux.conf 2>/dev/null; then
+    bad "~/.tmux.conf failed to load"
+    return
+  fi
+  if [[ -x $HOME/bin/iterm-name ]] && $HOME/bin/iterm-name --all >/dev/null 2>&1; then
+    ok "config reloaded, sessions renamed"
+  else
+    warn "config reloaded, but iterm-name --all failed"
+  fi
+}
+
 # The freeze recorder: three LaunchAgents (a snapshot every minute, a filtered
 # system-log stream and a stall detector) and two Swift helpers it builds.
 check_recorder() {
@@ -231,6 +250,8 @@ print -r -- ""
 check_links "secret symlinks" $PROTON "${SECRET_LINKS[@]}"
 print -r -- ""
 check_tools
+print -r -- ""
+check_tmux
 print -r -- ""
 if [[ $OSTYPE == darwin* ]]; then
   check_recorder
