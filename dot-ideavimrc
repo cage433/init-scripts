@@ -36,6 +36,8 @@ set idearefactormode=keep
 
 " Read in place instead of jumping and coming back.
 nmap <leader>d <Action>(QuickImplementations)
+" The same for the type of the variable under the caret, rather than the variable itself.
+nmap <leader>D <Action>(QuickTypeDefinition)
 nmap <leader>u <Action>(ShowUsages)
 nmap <leader>h <Action>(HighlightUsagesInFile)
 
