@@ -4,7 +4,7 @@
 # is dropped, so JERAGMPhys-256-marker-fallback shows as "topaz-08 (marker fallback)". A gh
 # stack branch loses its stacks/<user>/ prefix, and since "part-N" says nothing on its own
 # it keeps the full ticket, so stacks/cage433/JERAGMD11-681-part-5 shows as
-# "topaz-05 (JERAGMD11-681 part 5)". The branch is omitted when it matches the node.
+# "topaz-05 (JERAGMD11-681 part 5)". The branch is omitted when it matches the node, or is main or master.
 # Sessions stay addressable by their node name, which tmux matches as a prefix.
 #
 #   iterm-name              name this window and its session
@@ -96,7 +96,7 @@ session_label() {
   repo=$(repo_for_session "$key")
   [[ -z $repo ]] && { print -r -- "$key"; return }
   branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null)
-  [[ -z $branch || $branch == $key ]] && { print -r -- "$key"; return }
+  [[ -z $branch || $branch == $key || $branch == main || $branch == master ]] && { print -r -- "$key"; return }
   words=$(branch_words "$repo")
   if [[ -n $words ]]; then
     print -r -- "$key ($words)"
