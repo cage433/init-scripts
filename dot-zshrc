@@ -82,22 +82,38 @@ export PATH="$HOME/bin:$PATH"
 alias gs='git status'
 alias gd='git diff'
 alias gdn='git diff --name-only'
-alias gsd='cl;git diff `git merge-base upstream/master HEAD` HEAD'
-alias gsdn='cl;git diff `git merge-base upstream/master HEAD` HEAD --name-only'
-alias pr-status='~/repos/topaz-repos/pr-status/pr-status.sh'
-unalias wcs wcc 2>/dev/null
-wcs() {
-  if [[ -x bin/changed-modules ]]; then
-    bin/changed-modules -n 1
-  else
-    sbt --error "writeChangedModules -n 1"
-  fi
+unalias gsd 2>/dev/null
+gsd() {
+  local base=HEAD~1
+  local -a rest=() paths=()
+  while (( $# )); do
+    case $1 in
+      --) paths=("$@"); break ;;
+      -n) [[ -n $2 ]] || { echo "usage: gsd [-n <commits back> | -m] [git diff options]" >&2; return 1; }
+          base="HEAD~$2"; shift 2 ;;
+      -m) base=$(git merge-base upstream/master HEAD) || return 1; shift ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  cl
+  git diff "${rest[@]}" "$base" HEAD "${paths[@]}"
 }
-wcc() {
+alias pr-status='~/repos/topaz-repos/pr-status/pr-status.sh'
+unalias wcm 2>/dev/null
+wcm() {
+  local OPTIND opt
+  local -a args=(-n 1)
+  while getopts "n:m" opt; do
+    case $opt in
+      n) args=(-n "$OPTARG") ;;
+      m) args=() ;;
+      *) echo "usage: wcm [-n <commits back> | -m]" >&2; return 1 ;;
+    esac
+  done
   if [[ -x bin/changed-modules ]]; then
-    bin/changed-modules
+    bin/changed-modules "${args[@]}"
   else
-    sbt --error writeChangedModules
+    sbt --error "writeChangedModules ${args[*]}"
   fi
 }
 
