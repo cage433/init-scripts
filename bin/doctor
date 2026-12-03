@@ -42,6 +42,7 @@ LINKS=(
   "$HOME/.tmux.conf|dot-tmux-dot-conf"
   "$HOME/.gitconfig|dot-gitconfig"
   "$HOME/.ideavimrc|dot-ideavimrc"
+  "$HOME/.config/doom|doom"
   "$HOME/bin/tmux-layout|tmux-layout"
   "$HOME/bin/iterm-name|bin/iterm-name"
   "$HOME/bin/doctor|bin/doctor"
@@ -238,6 +239,89 @@ check_recorder() {
   fi
 }
 
+# Doom Emacs: the framework is a clone in ~/.config/emacs, the private config is
+# this repo's doom/ (linked from ~/.config/doom above). Also checks what that
+# config relies on: Emacs.app (the emacs formula has no native compilation),
+# SBCL for the common-lisp module, the symbol fonts and the local HyperSpec.
+check_doom() {
+  print -r -- "doom emacs"
+  local emacsdir=$HOME/.config/emacs doomdir=$HOME/.config/doom
+  local hyperspec=$HOME/.local/share/HyperSpec
+  local emacs_bin=emacs version f font
+  local -a stamp stale missing
+  integer before=$(( problems + warnings ))
+
+  if [[ -e $HOME/.emacs.d ]]; then
+    bad "~/.emacs.d exists, so Emacs ignores ~/.config/emacs - move it aside"
+    if (( FIX )) && rmdir $HOME/.emacs.d 2>/dev/null; then
+      print -r -- "        removed (it was empty)"
+    fi
+  fi
+
+  if [[ ! -x $emacsdir/bin/doom ]]; then
+    bad "Doom is not cloned in ~/.config/emacs"
+    if (( FIX )); then
+      print -r -- "        cloning Doom and running doom install"
+      git clone --quiet --depth 1 https://github.com/doomemacs/doomemacs $emacsdir &&
+        $emacsdir/bin/doom install --force 2>&1 | sed 's/^/        /'
+    else
+      print -r -- "        fix with: git clone --depth 1 https://github.com/doomemacs/doomemacs ~/.config/emacs && ~/.config/emacs/bin/doom install"
+    fi
+    return
+  fi
+
+  # doom sync writes .local/etc/@/init.<emacs version>.el. It is missing after an
+  # Emacs upgrade, and older than init.el or packages.el after a config change.
+  [[ -x /Applications/Emacs.app/Contents/MacOS/Emacs ]] && emacs_bin=/Applications/Emacs.app/Contents/MacOS/Emacs
+  version=$($emacs_bin --batch -Q --eval '(princ emacs-version)' 2>/dev/null)
+  stamp=( $emacsdir/.local/etc/@/init.$version.el(N) )
+  if (( ! ${#stamp} )); then
+    warn "not synced for Emacs ${version:-?}"
+  else
+    for f in init.el packages.el; do
+      [[ $doomdir/$f -nt $stamp[1] ]] && stale+=$f
+    done
+    (( ${#stale} )) && warn "${stale[*]} changed since the last doom sync"
+  fi
+  if (( ! ${#stamp} || ${#stale} )); then
+    if (( FIX )); then
+      print -r -- "        running doom sync"
+      $emacsdir/bin/doom sync 2>&1 | tail -3 | sed 's/^/        /'
+    else
+      print -r -- "        fix with: doom sync (or doctor --fix), then restart Emacs"
+    fi
+  fi
+
+  if [[ $OSTYPE == darwin* && ! -d /Applications/Emacs.app ]]; then
+    warn "Emacs.app missing: brew install --cask emacs-app"
+  fi
+  command -v sbcl >/dev/null 2>&1 || warn "sbcl not on PATH: brew install sbcl"
+
+  if [[ $OSTYPE == darwin* ]]; then
+    missing=()
+    for font in NotoSansSymbols2-Regular:font-noto-sans-symbols-2 SymbolsNerdFontMono-Regular:font-symbols-only-nerd-font; do
+      [[ -e $HOME/Library/Fonts/${font%%:*}.ttf || -e /Library/Fonts/${font%%:*}.ttf ]] || missing+=${font#*:}
+    done
+    (( ${#missing} )) && warn "fonts missing: brew install --cask ${missing[*]}"
+  fi
+
+  if [[ ! -f $hyperspec/Body/f_merge_.htm ]]; then
+    warn "local HyperSpec missing from ${hyperspec/$HOME/~}"
+    if (( FIX )); then
+      mkdir -p $hyperspec &&
+        curl -fsSL https://ftp.lispworks.com/pub/software_tools/reference/HyperSpec-7-0.tar.gz |
+          tar xzf - -C $hyperspec --strip-components 1 HyperSpec &&
+        print -r -- "        downloaded"
+    else
+      print -r -- "        fix with: doctor --fix"
+    fi
+  fi
+
+  if (( problems + warnings == before )); then
+    ok "Doom synced for Emacs $version, Emacs.app, sbcl, fonts and HyperSpec present"
+  fi
+}
+
 typeset entry
 typeset -a fields
 for entry in "${GIT_REPOS[@]}"; do
@@ -252,6 +336,8 @@ print -r -- ""
 check_tools
 print -r -- ""
 check_tmux
+print -r -- ""
+check_doom
 print -r -- ""
 if [[ $OSTYPE == darwin* ]]; then
   check_recorder
