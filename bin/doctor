@@ -73,6 +73,7 @@ SECRET_LINKS=(
 
 if [[ $OSTYPE == darwin* ]]; then
   LINKS+=( "$HOME/Library/Application Support/iTerm2/DynamicProfiles/Topaz.json|iterm2-dynamic-profiles/Topaz.json" )
+  LINKS+=( "$HOME/.finicky.js|dot-finicky.js" )
 fi
 
 typeset -a TOOLS
@@ -388,6 +389,38 @@ check_doom() {
   fi
 }
 
+# Finicky routes links opened from other apps to a browser (see dot-finicky.js,
+# linked from ~/.finicky.js above). It only works while it is the default
+# handler for http and https, which macOS will not let a script set.
+check_finicky() {
+  print -r -- "finicky"
+  local app=/Applications/Finicky.app id=se.johnste.finicky handlers
+  integer before=$(( problems + warnings ))
+  if [[ ! -d $app ]]; then
+    bad "Finicky.app not installed: brew install --cask finicky"
+    brew_fix --cask finicky
+    [[ -d $app ]] || return
+  fi
+  handlers=$(python3 -I -c '
+import plistlib, sys
+path = sys.argv[1]
+try:
+    with open(path, "rb") as f:
+        entries = plistlib.load(f).get("LSHandlers", [])
+except (OSError, plistlib.InvalidFileException):
+    entries = []
+by_scheme = {e.get("LSHandlerURLScheme"): e.get("LSHandlerRoleAll", "") for e in entries}
+print(" ".join("%s=%s" % (s, by_scheme.get(s) or "-") for s in ("http", "https")))
+' $HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist 2>/dev/null)
+  if [[ $handlers != "http=$id https=$id" ]]; then
+    bad "Finicky is not the default browser ($handlers)"
+    print -r -- "        fix with: System Settings > Desktop & Dock > Default web browser > Finicky"
+  fi
+  if (( problems + warnings == before )); then
+    ok "installed, default browser for http and https"
+  fi
+}
+
 typeset entry
 typeset -a fields
 for entry in "${GIT_REPOS[@]}"; do
@@ -406,6 +439,8 @@ print -r -- ""
 check_doom
 print -r -- ""
 if [[ $OSTYPE == darwin* ]]; then
+  check_finicky
+  print -r -- ""
   check_recorder
   print -r -- ""
 fi
