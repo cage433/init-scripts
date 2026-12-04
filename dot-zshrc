@@ -18,6 +18,10 @@ pyenv_init() {
 
 
 export PATH=$PATH:$HOME/.config/emacs/bin/:$HOME/.emacs.d/bin
+# libgccjit derives -mmacosx-version-min from the Darwin version using the old
+# numbering (Darwin 27 -> 18.0), which clang rejects. The doom CLI native-compiles
+# before it reads doom/init.el, so the setenv there is too late for doom sync.
+[[ $OSTYPE == darwin* ]] && export MACOSX_DEPLOYMENT_TARGET=${$(sw_vers -productVersion)%%.*}.0
 export PATH="/opt/homebrew/opt/grep/libexec/gnubin:$PATH"
 export PATH="/opt/homebrew/opt/make/libexec/gnubin:$PATH"
 

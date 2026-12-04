@@ -2,7 +2,10 @@
 # doctor - check that this machine's development setup is intact.
 #
 #   doctor          report only
-#   doctor --fix    create missing symlinks (never replaces a real file or directory)
+#   doctor --fix    also repair what it can: create or repoint symlinks (never
+#                   replacing a real file or directory), set up Doom, brew install
+#                   missing Emacs.app, sbcl and fonts, fetch the HyperSpec and
+#                   reinstall the mac-diag recorder
 #
 # Exit status: 0 healthy, 1 problems found, 2 the repo was updated and doctor should be re-run.
 
@@ -24,11 +27,23 @@ unset dir
 FIX=0
 [[ ${1:-} == --fix ]] && FIX=1
 
-integer problems=0 warnings=0
+integer problems=0 warnings=0 fixes=0
+last=
 
 ok()   { print -r -- "  ok    $1" }
-warn() { print -r -- "  warn  $1"; (( warnings++ )) }
-bad()  { print -r -- "  FAIL  $1"; (( problems++ )) }
+warn() { print -r -- "  warn  $1"; (( warnings++ )); last=warn }
+bad()  { print -r -- "  FAIL  $1"; (( problems++ )); last=bad }
+# fixed [note] - the last warn or bad was repaired, so it no longer counts
+# against the result; the summary reports it under "fixed" instead.
+fixed() {
+  [[ -n ${1:-} ]] && print -r -- "        $1"
+  if [[ $last == bad ]]; then
+    (( problems-- ))
+  else
+    (( warnings-- ))
+  fi
+  (( fixes++ ))
+}
 
 typeset -a GIT_REPOS
 GIT_REPOS=(
@@ -64,6 +79,23 @@ typeset -a TOOLS
 TOOLS=(git tmux nvim java sbt gh python3 scalafmt rg fzf)
 
 dirty() { [[ -n $(git -C $1 status --porcelain) ]] }
+
+# brew_fix args... - with --fix, run brew install args and report the outcome.
+brew_fix() {
+  (( FIX )) || return 0
+  if ! command -v brew >/dev/null 2>&1; then
+    print -r -- "        brew not found; install by hand"
+    return 1
+  fi
+  print -r -- "        running brew install $*"
+  brew install --quiet "$@" 2>&1 | tail -5 | sed 's/^/        /'
+  if (( pipestatus[1] == 0 )); then
+    fixed "installed"
+  else
+    print -r -- "        brew install failed"
+    return 1
+  fi
+}
 
 # check_repo name path [self]
 # "self" marks the repo doctor itself lives in: pulling it may replace doctor
@@ -155,7 +187,7 @@ check_links() {
       else
         bad "$shown points at ${dest:A}, expected $rel"
         if (( FIX )) && ln -sfn $src $dest; then
-          print -r -- "        relinked"
+          fixed "relinked"
         fi
       fi
     elif [[ -e $dest ]]; then
@@ -163,7 +195,7 @@ check_links() {
     else
       bad "$shown is missing"
       if (( FIX )) && mkdir -p ${dest:h} && ln -s $src $dest; then
-        print -r -- "        created"
+        fixed "created"
       fi
     fi
   done
@@ -234,6 +266,13 @@ check_recorder() {
   elif (( FIX )) && [[ -x $link ]]; then
     print -r -- "        running mac-diag-recorder --install"
     $link --install | sed 's/^/        /'
+    if (( pipestatus[1] == 0 )); then
+      # One install repairs every warning above.
+      (( fixes += warnings - before, warnings = before ))
+      print -r -- "        installed"
+    else
+      print -r -- "        mac-diag-recorder --install failed"
+    fi
   else
     print -r -- "        fix with: mac-diag-recorder --install (or doctor --fix)"
   fi
@@ -254,7 +293,7 @@ check_doom() {
   if [[ -e $HOME/.emacs.d ]]; then
     bad "~/.emacs.d exists, so Emacs ignores ~/.config/emacs - move it aside"
     if (( FIX )) && rmdir $HOME/.emacs.d 2>/dev/null; then
-      print -r -- "        removed (it was empty)"
+      fixed "removed (it was empty)"
     fi
   fi
 
@@ -262,8 +301,16 @@ check_doom() {
     bad "Doom is not cloned in ~/.config/emacs"
     if (( FIX )); then
       print -r -- "        cloning Doom and running doom install"
-      git clone --quiet --depth 1 https://github.com/doomemacs/doomemacs $emacsdir &&
+      if git clone --quiet --depth 1 https://github.com/doomemacs/doomemacs $emacsdir; then
         $emacsdir/bin/doom install --force 2>&1 | sed 's/^/        /'
+        if (( pipestatus[1] == 0 )); then
+          fixed "installed"
+        else
+          print -r -- "        doom install failed"
+        fi
+      else
+        print -r -- "        clone failed"
+      fi
     else
       print -r -- "        fix with: git clone --depth 1 https://github.com/doomemacs/doomemacs ~/.config/emacs && ~/.config/emacs/bin/doom install"
     fi
@@ -286,7 +333,15 @@ check_doom() {
   if (( ! ${#stamp} || ${#stale} )); then
     if (( FIX )); then
       print -r -- "        running doom sync"
-      $emacsdir/bin/doom sync 2>&1 | tail -3 | sed 's/^/        /'
+      # See dot-zshrc: without this, native compilation fails on macOS 26+.
+      [[ $OSTYPE == darwin* && -z ${MACOSX_DEPLOYMENT_TARGET:-} ]] &&
+        export MACOSX_DEPLOYMENT_TARGET=${$(sw_vers -productVersion)%%.*}.0
+      $emacsdir/bin/doom sync 2>&1 | tail -20 | sed 's/^/        /'
+      if (( pipestatus[1] == 0 )); then
+        fixed "synced - restart Emacs"
+      else
+        print -r -- "        doom sync failed"
+      fi
     else
       print -r -- "        fix with: doom sync (or doctor --fix), then restart Emacs"
     fi
@@ -294,15 +349,22 @@ check_doom() {
 
   if [[ $OSTYPE == darwin* && ! -d /Applications/Emacs.app ]]; then
     warn "Emacs.app missing: brew install --cask emacs-app"
+    brew_fix --cask emacs-app
   fi
-  command -v sbcl >/dev/null 2>&1 || warn "sbcl not on PATH: brew install sbcl"
+  if ! command -v sbcl >/dev/null 2>&1; then
+    warn "sbcl not on PATH: brew install sbcl"
+    brew_fix sbcl
+  fi
 
   if [[ $OSTYPE == darwin* ]]; then
     missing=()
     for font in NotoSansSymbols2-Regular:font-noto-sans-symbols-2 SymbolsNerdFontMono-Regular:font-symbols-only-nerd-font; do
       [[ -e $HOME/Library/Fonts/${font%%:*}.ttf || -e /Library/Fonts/${font%%:*}.ttf ]] || missing+=${font#*:}
     done
-    (( ${#missing} )) && warn "fonts missing: brew install --cask ${missing[*]}"
+    if (( ${#missing} )); then
+      warn "fonts missing: brew install --cask ${missing[*]}"
+      brew_fix --cask "${missing[@]}"
+    fi
   fi
 
   if [[ ! -f $hyperspec/Body/f_merge_.htm ]]; then
@@ -310,8 +372,12 @@ check_doom() {
     if (( FIX )); then
       mkdir -p $hyperspec &&
         curl -fsSL https://ftp.lispworks.com/pub/software_tools/reference/HyperSpec-7-0.tar.gz |
-          tar xzf - -C $hyperspec --strip-components 1 HyperSpec &&
-        print -r -- "        downloaded"
+          tar xzf - -C $hyperspec --strip-components 1 HyperSpec
+      if [[ -f $hyperspec/Body/f_merge_.htm ]]; then
+        fixed "downloaded"
+      else
+        print -r -- "        download failed"
+      fi
     else
       print -r -- "        fix with: doctor --fix"
     fi
@@ -344,10 +410,12 @@ if [[ $OSTYPE == darwin* ]]; then
   print -r -- ""
 fi
 
+fixed_note=
+(( fixes )) && fixed_note=", $fixes fixed"
 if (( problems )); then
-  print -r -- "doctor: $problems problem(s), $warnings warning(s)"
-  (( FIX )) || print -r -- "re-run with --fix to create or repoint symlinks"
+  print -r -- "doctor: $problems problem(s), $warnings warning(s)$fixed_note"
+  (( FIX )) || print -r -- "re-run with --fix to repair what it can"
   exit 1
 fi
-print -r -- "doctor: healthy, $warnings warning(s)"
+print -r -- "doctor: healthy, $warnings warning(s)$fixed_note"
 exit 0
