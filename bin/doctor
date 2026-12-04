@@ -416,9 +416,71 @@ print(" ".join("%s=%s" % (s, by_scheme.get(s) or "-") for s in ("http", "https")
     bad "Finicky is not the default browser ($handlers)"
     print -r -- "        fix with: System Settings > Desktop & Dock > Default web browser > Finicky"
   fi
-  if (( problems + warnings == before )); then
-    ok "installed, default browser for http and https"
+  # When git deletes and recreates dot-finicky.js (a rebase, a checkout, or the
+  # pull above), a running Finicky drops its config and stops watching the file,
+  # so every link goes to its built-in default, Safari. Finicky records the
+  # loaded config in a cache file and deletes it when the config goes away.
+  if pgrep -xq Finicky; then
+    local state
+    state=$(finicky_config_state)
+    if [[ $state != loaded ]]; then
+      warn "Finicky has not loaded ~/.finicky.js ($state) - links go to Safari"
+      if (( FIX )); then
+        print -r -- "        restarting Finicky"
+        osascript -e 'quit app "Finicky"' >/dev/null 2>&1
+        sleep 2
+        open -g -a Finicky
+        sleep 3
+        state=$(finicky_config_state)
+        if [[ $state == loaded ]]; then
+          fixed "config loaded"
+        else
+          print -r -- "        still not loaded ($state); see ~/Library/Logs/Finicky"
+        fi
+      else
+        print -r -- "        fix with: doctor --fix (restarts Finicky)"
+      fi
+    fi
   fi
+  if (( problems + warnings == before )); then
+    ok "installed, default browser for http and https, config loaded"
+  fi
+}
+
+# Print "loaded" if Finicky's cache says it loaded the current ~/.finicky.js;
+# otherwise a short reason.
+finicky_config_state() {
+  python3 -I -c '
+import glob, json, os, sys
+from datetime import datetime
+config = os.path.realpath(sys.argv[1])
+caches = glob.glob(os.path.join(sys.argv[2], "config_cache_*.json"))
+if not caches:
+    print("no config cache"); sys.exit()
+paths = []
+for cache in caches:
+    try:
+        with open(cache) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        continue
+    path = data.get("configPath", "")
+    paths.append(path)
+    if os.path.realpath(path) != config:
+        continue
+    # modTime is the file mtime Finicky loaded, e.g. 2026-12-04T08:44:34.973220214+08:00.
+    stamp = data.get("modTime", "")
+    try:
+        head, _, rest = stamp.partition(".")
+        zone = rest[next((i for i, c in enumerate(rest) if c in "+-Z"), len(rest)):]
+        loaded = datetime.fromisoformat(head + zone.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        print("unreadable cache"); sys.exit()
+    if int(os.path.getmtime(config)) > int(loaded):
+        print("config changed since it was loaded"); sys.exit()
+    print("loaded"); sys.exit()
+print("cache names " + (", ".join(paths) or "nothing"))
+' $HOME/.finicky.js $HOME/Library/Caches/Finicky 2>/dev/null || print -r -- "check failed"
 }
 
 typeset entry
